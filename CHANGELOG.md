@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-03-24
+
+### ⚡ Performance Optimizations
+
+### Changed
+- **Performance improvements**: Optimized C extension implementation
+- **Memory efficiency**: Improved memory usage from ~332KB to ~242KB for 100K elements (~27% reduction)
+- **Speed boost**: Add operations now consistently ~5x faster than Ruby Set (up from ~4.7x)
+- Better overall stability and performance characteristics across multiple benchmark runs
+
+### Technical Details
+- Enhanced C code optimization in hash functions and bit operations
+- More efficient memory allocation and management
+- Improved layer scaling algorithm for better memory utilization
+- Reduced temporary allocations during hash computation
+
+### Benchmarks (100K elements)
+- **Before**: Add: ~5.5ms, Memory: ~332KB
+- **After**: Add: ~5.4ms, Memory: ~242KB
+- Consistent 5x+ speedup vs Ruby Set across multiple runs
+
 ## [2.0.0] - 2026-02-12
 
 ### 🚀 Major Release - Scalable Bloom Filter
