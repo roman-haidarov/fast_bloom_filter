@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 require "bundler/gem_tasks"
 require "rake/testtask"
 require "rake/extensiontask"
@@ -8,14 +10,19 @@ Rake::ExtensionTask.new("fast_bloom_filter") do |ext|
 end
 
 Rake::TestTask.new(:test) do |t|
-  t.libs << "test"
-  t.libs << "lib"
+  t.libs << "test" << "lib"
   t.test_files = FileList["test/**/*_test.rb"]
+  t.warning = true
 end
 
-task default: [:compile, :test]
+desc "Run benchmarks (not part of the test suite)"
+task bench: :compile do
+  ruby "-Ilib bench/benchmark.rb"
+end
 
-task :console => :compile do
+task default: %i[compile test]
+
+task console: :compile do
   require "irb"
   require "fast_bloom_filter"
   ARGV.clear
