@@ -1,98 +1,68 @@
-#!/usr/bin/env ruby
-require "./lib/fast_bloom_filter"
-require 'benchmark'
+# frozen_string_literal: true
 
-puts "\n#{'=' * 70}"
-puts "FastBloomFilter v2 Demo - Scalable Bloom Filter"
-puts "#{'=' * 70}\n\n"
+require "fast_bloom_filter"
+require "objspace"
+require "set"
 
-# 1. Basic ops - NO CAPACITY NEEDED!
-puts "1. Basic Operations (Scalable - No Capacity Needed!)"
-puts "-" * 70
-bloom = FastBloomFilter::Filter.new(error_rate: 0.01, initial_capacity: 100)
-bloom.add_all(["alice@example.com", "bob@test.com"])
-
-[["alice@example.com", "exists"], ["notfound@test.com", "does NOT exist"]].each do |email, status|
-  result = bloom.include?(email)
-  puts "  #{result ? '✓' : '✗'} #{email.ljust(30)} => #{result} (#{status})"
+def section(title)
+  puts
+  puts title
+  puts "-" * title.size
 end
 
-puts "\n  Filter info: #{bloom.inspect}"
+section "Basics"
+filter = FastBloomFilter::Filter.new(error_rate: 0.01)
+filter << "alice@example.com"
+filter.add("bob@example.com")
+puts "include?(alice)  => #{filter.include?('alice@example.com')}  (always true once added)"
+puts "include?(carol)  => #{filter.include?('carol@example.com')} (false means absent from this filter)"
+puts "add_if_absent(bob)   => #{filter.add_if_absent('bob@example.com')}"
+puts "add_if_absent(carol) => #{filter.add_if_absent('carol@example.com')}"
+puts filter.inspect
 
-# 2. Scalability Demo
-puts "\n2. Scalability Demo - Watch it Grow!"
-puts "-" * 70
-bloom2 = FastBloomFilter::Filter.new(error_rate: 0.01, initial_capacity: 100)
-
-[100, 500, 1000, 5000, 10000].each do |n|
-  # Add elements up to n
-  current = bloom2.count
-  (current...n).each { |i| bloom2.add("item#{i}") }
-  
-  s = bloom2.stats
-  puts "  After #{n.to_s.rjust(5)} items: #{s[:num_layers]} layers, " \
-       "#{(s[:total_bytes]/1024.0).round(2)}KB, " \
-       "fill=#{(s[:fill_ratio]*100).round(2)}%"
+section "Growth: each layer doubles in capacity with a tighter target"
+filter = FastBloomFilter::Filter.new(error_rate: 0.01, initial_capacity: 1000)
+20_000.times { |i| filter.add("user#{i}@example.com") }
+filter.stats[:layers].each do |l|
+  printf("layer %d  capacity %6d  count %6d  %6d bytes  k=%2d  target FPR %.5f%%\n",
+         l[:layer], l[:capacity], l[:count], l[:size_bytes], l[:num_hashes],
+         100 * l[:target_error_rate])
 end
 
-# 3. Layer Details
-puts "\n3. Layer-by-Layer Statistics"
-puts "-" * 70
-s = bloom2.stats
-s[:layers].each do |layer|
-  puts "  Layer #{layer[:layer]}: " \
-       "capacity=#{layer[:capacity]}, " \
-       "count=#{layer[:count]}, " \
-       "#{layer[:size_bytes]}B, " \
-       "hashes=#{layer[:num_hashes]}, " \
-       "fill=#{(layer[:fill_ratio]*100).round(2)}%"
+section "False-positive rate: a probability, measured here on absent keys"
+probes = 200_000
+hits = probes.times.count { |i| filter.include?("absent#{i}@example.com") }
+printf("nominal target %.3f%%  estimated from fill %.3f%%  measured %.3f%%\n",
+       100 * filter.stats[:target_error_rate], 100 * filter.stats[:estimated_error_rate],
+       100.0 * hits / probes)
+
+section "Memory for 100,000 e-mail addresses (approximate, ObjectSpace)"
+emails = Array.new(100_000) { |i| "user#{i}@example.com" }
+bloom = FastBloomFilter::Filter.new(error_rate: 0.01, initial_capacity: 100_000).add_all(emails)
+GC.start
+before = ObjectSpace.memsize_of_all
+set = Set.new(emails.map(&:dup))
+GC.start
+set_bytes = ObjectSpace.memsize_of_all - before
+printf("Set: ~%d KB   filter: ~%d KB\n", set_bytes / 1024, ObjectSpace.memsize_of(bloom) / 1024)
+puts "(the filter answers only \"maybe present\" or \"absent\"; it cannot list its keys)"
+set.clear
+
+section "Serialization"
+blob = bloom.dump
+copy = FastBloomFilter::Filter.load(blob)
+puts "dump: #{blob.bytesize} bytes, all keys present after load: " \
+     "#{emails.all? { |e| copy.include?(e) }}"
+
+section "Merging"
+a = FastBloomFilter::Filter.new(error_rate: 0.01, initial_capacity: 1000)
+b = FastBloomFilter::Filter.new(error_rate: 0.01, initial_capacity: 1000)
+300.times { |i| a.add("a#{i}") }
+300.times { |i| b.add("b#{i}") }
+a.merge!(b)
+puts "merged: count=#{a.count}, b's keys present: #{300.times.all? { |i| a.include?("b#{i}") }}"
+begin
+  a.merge!(FastBloomFilter::Filter.new(error_rate: 0.001, initial_capacity: 1000))
+rescue ArgumentError => e
+  puts "different parameters: ArgumentError (#{e.message})"
 end
-
-# 4. Performance
-puts "\n4. Performance (100K elements)"
-puts "-" * 70
-
-items = 100_000.times.map { |i| "user#{i}@test.com" }
-check = 10_000.times.map { |i| "check#{i}@test.com" }
-
-bloom3 = FastBloomFilter::Filter.new(error_rate: 0.01, initial_capacity: 1024)
-time_add = Benchmark.realtime { items.each { |e| bloom3.add(e) } }
-time_check = Benchmark.realtime { check.each { |e| bloom3.include?(e) } }
-
-require 'set'
-set = Set.new
-time_add_set = Benchmark.realtime { items.each { |e| set.add(e) } }
-time_check_set = Benchmark.realtime { check.each { |e| set.include?(e) } }
-
-puts "                 Bloom Filter      Ruby Set        Speedup"
-puts "  Add:          #{(time_add*1000).round(2)}ms       #{(time_add_set*1000).round(2)}ms      #{(time_add_set/time_add).round(2)}x"
-puts "  Check:        #{(time_check*1000).round(2)}ms       #{(time_check_set*1000).round(2)}ms      #{(time_check_set/time_check).round(2)}x"
-puts "  Memory:       #{(bloom3.stats[:total_bytes]/1024.0).round(2)}KB       ~#{(100_000*20/1024.0).round(2)}KB      #{(100_000*20.0/bloom3.stats[:total_bytes]).round(1)}x"
-
-puts "\n  Final filter: #{bloom3.stats[:num_layers]} layers, #{bloom3.count} elements"
-
-# 5. Merge Demo
-puts "\n5. Merge Filters"
-puts "-" * 70
-f1 = FastBloomFilter::Filter.new(error_rate: 0.01)
-f2 = FastBloomFilter::Filter.new(error_rate: 0.01)
-
-f1.add("item1")
-f1.add("item2")
-f2.add("item3")
-f2.add("item4")
-
-puts "  Filter 1: #{f1.count} items, #{f1.num_layers} layers"
-puts "  Filter 2: #{f2.count} items, #{f2.num_layers} layers"
-
-f1.merge!(f2)
-puts "  After merge: #{f1.count} items, #{f1.num_layers} layers"
-puts "  Contains 'item3'? #{f1.include?('item3')}"
-
-puts "\n#{'=' * 70}"
-puts "Demo complete! v2 features:"
-puts "  ✓ No upfront capacity needed"
-puts "  ✓ Automatic scaling with multiple layers"
-puts "  ✓ Configurable error rate per layer"
-puts "  ✓ Memory-efficient growth strategy"
-puts "#{'=' * 70}\n"
